@@ -1,5 +1,5 @@
 /**
- * Lion QA anchors for Pre-Check-In (FRONT-17, FRONT-47, FRONT-48).
+ * Lion QA anchors for Pre-Check-In (FRONT-17, FRONT-47, FRONT-48, FRONT-51).
  *
  * FRONT-17: one shared max-w-7xl shell; no nested max-w-5xl; main uses section rhythm.
  * FRONT-47: failure copy uses --destructive-text, not the fill colour.
@@ -7,6 +7,8 @@
  *           published; the Tailwind theme maps its keys to them with var() in an
  *           `@theme inline reference` block and writes no value of its own. Tokens stay layered
  *           so font stacks cannot shadow Inter Variable + Pretendard.
+ * FRONT-51: no stylesheet but the design-system copy writes a colour value; a colour the app
+ *           needs comes from a token.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,6 +16,8 @@ import { describe, expect, it } from 'vitest'
 
 const ROOT = join(__dirname, '..', '..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
+/** CSS without comments, so a comment naming a token or a colour cannot satisfy or break a check. */
+const code = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '')
 
 /** The published radius scale (mustcompany/globalmpc-designsystem v0.3.0, dist/tokens.css). */
 const RADIUS = {
@@ -57,8 +61,6 @@ describe('destructive text token (FRONT-47)', () => {
 describe('theme radii and font cascade (FRONT-48 / review of #9)', () => {
   const theme = read('styles/theme.css')
   const tokens = read('styles/tokens.css')
-  /** CSS without comments, so a comment naming a token cannot satisfy or break a check. */
-  const code = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '')
 
   it('keeps tokens.css layered so its static font stacks cannot beat the theme', () => {
     expect(theme).toMatch(/@import\s+'\.\/tokens\.css'\s+layer\(mpc-design\)/)
@@ -99,5 +101,38 @@ describe('theme radii and font cascade (FRONT-48 / review of #9)', () => {
     const checked = ['theme.css', 'tokens.css', 'pretendard.css']
     const unlisted = readdirSync(join(ROOT, 'styles')).filter((f) => f.endsWith('.css') && !checked.includes(f))
     expect(unlisted, 'a new stylesheet must be added to the check above').toEqual([])
+  })
+})
+
+/** Every stylesheet under styles/ and src/ except the design-system copy, found on disk. */
+const authoredSheets = (): string[] => {
+  const found: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`
+      if (entry.isDirectory()) walk(path)
+      else if (entry.name.endsWith('.css')) found.push(path)
+    }
+  }
+  walk('styles')
+  walk('src')
+  return found.filter((path) => path !== 'styles/tokens.css')
+}
+
+describe('authored colours (FRONT-51)', () => {
+  /** A hex colour or a colour function. Mask keywords (black, transparent) set alpha, not paint. */
+  const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i
+
+  it('finds the stylesheets the app writes', () => {
+    expect(authoredSheets()).toEqual(
+      expect.arrayContaining(['styles/theme.css', 'styles/pretendard.css', 'src/app/globals.css']),
+    )
+  })
+
+  it('writes no colour value outside the design-system copy', () => {
+    // The theme's --mpc-scrim repeated the background as rgb(4 7 15 / 0.72), and nothing read it.
+    for (const sheet of authoredSheets()) {
+      expect(code(read(sheet)), sheet).not.toMatch(COLOUR)
+    }
   })
 })
